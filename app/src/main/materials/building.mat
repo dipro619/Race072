@@ -1,0 +1,169 @@
+// Instanced city blocks. A single unit box is drawn 8 times per chunk side; every instance gets its
+// size, facade style and window pattern from a hash of (instance index, chunk seed), so recycling a
+// chunk is just "write a new seed".
+//
+// uv0 = 0..1 across each face, uv1.x = extra instance index (for runtimes without instancing),
+// uv1.y = face type (0 road-facing, 1 side, 2 roof).
+material {
+    name : building,
+    flipUV : false,
+    instanced : true,
+    shadingModel : lit,
+    requires : [ uv0, uv1, tangents ],
+    variables : [
+        { name : facade, precision : high },
+        { name : style, precision : high }
+    ],
+    parameters : [
+        { type : sampler2d, name : brick },
+        { type : sampler2d, name : brickNormal },
+        { type : float, name : seed },
+        { type : float3, name : lampColor }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo ]
+}
+
+vertex {
+    uint hashu(uint x) {
+        x ^= x >> 16u; x *= 0x7feb352du;
+        x ^= x >> 15u; x *= 0x846ca68bu;
+        return x ^ (x >> 16u);
+    }
+
+    float rnd(inout uint s) {
+        s = hashu(s + 0x9e3779b9u);
+        return float(s >> 8u) / 16777216.0;
+    }
+
+    void materialVertex(inout MaterialVertexInputs material) {
+        int index = getInstanceIndex() + int(material.uv1.x + 0.5);
+        uint s = hashu(uint(index) * 7919u + uint(materialParams.seed) * 104729u + 17u);
+        float r0 = rnd(s);
+        float r1 = rnd(s);
+        float r2 = rnd(s);
+        float r3 = rnd(s);
+
+        // Instances 0-4: street frontage, 12 m plots. Instances 5-7: towers behind, 20 m plots.
+        bool front = index < 5;
+        float plot = front ? 12.0 : 20.0;
+        float slot = front ? float(index) : float(index - 5);
+        float depth = front ? 9.0 : 14.0;
+        float setback = front ? floor(r1 * 3.0) * 0.5 : 0.0;
+        float height = front ? 9.6 + floor(r0 * 6.0) * 3.2 : 32.0 + floor(r0 * 14.0) * 3.2;
+        vec3 size = vec3(depth, height, plot - (front ? 0.0 : 3.0 + r1 * 5.0));
+        vec3 origin = vec3((front ? 12.6 + setback : 24.0 + r2 * 6.0) + depth * 0.5, 0.0,
+                -(slot + 0.5) * plot);
+
+        vec3 p = getPosition().xyz * size + origin;
+        material.worldPosition = getWorldFromModelMatrix() * vec4(p, 1.0);
+
+        float face = material.uv1.y;
+        float span = face < 0.5 ? size.z : size.x;
+        material.facade = vec4(material.uv0.x * span, material.uv0.y * height, face, height);
+        material.style = vec4(r1, r2, r3, float(index) + materialParams.seed * 8.0);
+    }
+}
+
+fragment {
+    // Rounds first: interpolated "constants" wobble by an ulp, which would flip the integer below.
+    highp float hash(highp vec2 p) {
+        highp uvec2 q = uvec2(ivec2(floor(p + 0.5)) + 4096) * uvec2(1597334677u, 3812015801u);
+        highp uint n = (q.x ^ q.y) * 1597334677u;
+        return float(n >> 8u) / 16777216.0;
+    }
+
+    void material(inout MaterialInputs material) {
+        highp vec2 m = variable_facade.xy;
+        float face = variable_facade.z;
+        highp vec4 style = variable_style;
+
+        bool roof = face > 1.5;
+        bool brickwork = style.y < 0.55;
+
+        // ---- Window grid --------------------------------------------------------------------
+        highp vec2 cellSize = vec2(mix(1.7, 3.0, style.z), 3.2);
+        highp vec2 g = m / cellSize;
+        highp vec2 cell = floor(g);
+        highp vec2 f = g - cell;
+        highp vec2 aa = fwidth(g) + 0.0005;
+        vec2 lo = brickwork ? vec2(0.24, 0.26) : vec2(0.06, 0.16);
+        vec2 hi = brickwork ? vec2(0.76, 0.82) : vec2(0.94, 0.88);
+        vec2 e = clamp((f - lo) / aa + 0.5, 0.0, 1.0) * clamp((hi - f) / aa + 0.5, 0.0, 1.0);
+        // Average out once a cell gets smaller than a few pixels, otherwise it shimmers.
+        float detail = 1.0 - smoothstep(0.35, 0.9, max(aa.x, aa.y));
+        float window = roof ? 0.0 : e.x * e.y;
+
+        // ---- Shop front ---------------------------------------------------------------------
+        bool street = !roof && face < 0.5 && m.y < 4.2 && variable_facade.w < 30.0;
+        highp vec2 sg = m / vec2(6.0, 4.2);
+        highp vec2 sf = vec2(fract(sg.x), sg.y);
+        vec2 sa = fwidth(sg) + 0.0005;
+        vec2 se = clamp((sf - vec2(0.06, 0.10)) / sa + 0.5, 0.0, 1.0)
+                * clamp((vec2(0.94, 0.68) - sf) / sa + 0.5, 0.0, 1.0);
+        vec2 st = clamp((sf - vec2(0.04, 0.76)) / sa + 0.5, 0.0, 1.0)
+                * clamp((vec2(0.96, 0.95) - sf) / sa + 0.5, 0.0, 1.0);
+        float pane = street ? se.x * se.y : 0.0;
+        float fascia = street ? st.x * st.y : 0.0;
+        if (street) window = 0.0;
+        float glass = max(window, pane);
+
+        vec3 tex = texture(materialParams_brick, m * 0.25).rgb;
+        if (!roof && brickwork) {
+            vec3 n = texture(materialParams_brickNormal, m * 0.25).xyz * 2.0 - 1.0;
+            material.normal = normalize(mix(n, vec3(0.0, 0.0, 1.0), max(glass, fascia)));
+        }
+        prepareMaterial(material);
+
+        vec3 wall = brickwork ? tex * mix(vec3(0.9, 0.75, 0.7), vec3(0.6, 0.62, 0.7), style.x)
+                              : mix(vec3(0.04, 0.05, 0.062), vec3(0.1, 0.104, 0.108), style.x)
+                                * (0.8 + 0.4 * tex.g);
+        float roughness = brickwork ? 0.85 : 0.6;
+        vec3 emissive = vec3(0.0);
+
+        if (!roof) {
+            highp float id = style.w * 13.0 + face * 5.0;
+            float h = hash(cell + vec2(id, 7.0));
+            float h2 = hash(cell.yx + vec2(id, 91.0));
+            float litShare = mix(0.14, 0.36, style.x);
+            float lit = step(1.0 - litShare, h);
+
+            // Warm homes, cool offices, the occasional television.
+            vec3 tone = mix(vec3(1.0, 0.60, 0.28), vec3(0.58, 0.84, 1.0), step(0.66, h2));
+            tone = mix(tone, vec3(0.22, 0.5, 1.0), step(0.94, h2));
+            // Ceiling light falls off towards the sill; some windows have half-drawn curtains.
+            float shade = mix(0.3, 1.0, f.y * f.y) * mix(1.0, 0.3, step(0.7, h2) * step(f.x, 0.5));
+            vec3 glow = tone * lit * shade * mix(0.35, 1.15, fract(h * 37.0));
+
+            float area = (hi.x - lo.x) * (hi.y - lo.y);
+            vec3 average = vec3(0.86, 0.68, 0.5) * litShare * area * 0.42;
+            emissive = street ? vec3(0.0) : mix(average, glow * window, detail);
+
+            if (street) {
+                float sh = hash(vec2(floor(sg.x), 1.0) + vec2(id, 33.0));
+                vec3 hue = sh < 0.25 ? vec3(1.0, 0.50, 0.16)
+                         : sh < 0.45 ? vec3(0.12, 0.80, 0.92)
+                         : sh < 0.62 ? vec3(1.0, 0.14, 0.24)
+                         : sh < 0.80 ? vec3(0.95, 0.80, 0.58) : vec3(0.0);
+                // Stock on shelves: small blocks that break up the light from inside.
+                highp vec2 shelf = m * vec2(1.4, 1.9);
+                float stock = hash(floor(shelf) + vec2(id, 5.0));
+                float goods = mix(1.0, 0.45 + 0.55 * stock, step(sf.y, 0.40) * detail);
+                float mullion = smoothstep(0.012, 0.03, abs(fract(sf.x * 3.0 + 0.5) - 0.5));
+                float ceiling = mix(0.35, 1.0, smoothstep(0.1, 0.68, sf.y));
+                vec3 inside = mix(hue, vec3(1.0, 0.74, 0.46), 0.5) * step(0.001, hue.r);
+                emissive = inside * pane * goods * mullion * ceiling * 0.8 + hue * fascia * 1.5;
+            }
+
+            wall = mix(wall, vec3(0.014, 0.018, 0.024), max(glass * detail, fascia));
+            roughness = mix(roughness, 0.14, glass * detail);
+
+            // Street light washes up the lower storeys.
+            emissive += wall * materialParams.lampColor * 1.3 * exp(-m.y * 0.16) * step(face, 0.5);
+        }
+
+        material.baseColor = vec4(wall, 1.0);
+        material.roughness = roughness;
+        material.metallic = 0.0;
+        material.emissive = vec4(emissive, 0.0);
+    }
+}

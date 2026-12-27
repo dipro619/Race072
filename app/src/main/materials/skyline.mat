@@ -1,0 +1,24 @@
+// Distant skyline card at the vanishing point. It sits past the fog cut-off distance; its haze is
+// painted into the texture.
+material {
+    name : skyline,
+    flipUV : false,
+    shadingModel : unlit,
+    blending : fade,
+    depthWrite : false,
+    culling : none,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : skyline },
+        { type : float, name : intensity }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        vec4 c = texture(materialParams_skyline, getUV0());
+        material.baseColor = vec4(c.rgb * materialParams.intensity * c.a, c.a); // premultiplied
+    }
+}

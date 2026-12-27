@@ -1,0 +1,78 @@
+// Instanced neon blade signs. The atlas is a 4x4 grid drawn at start-up; each instance hashes its cell,
+// height, size and flicker from the chunk seed.
+material {
+    name : sign,
+    flipUV : false,
+    instanced : true,
+    shadingModel : unlit,
+    requires : [ uv0, uv1 ],
+    culling : none,
+    variables : [
+        { name : atlas, precision : high },
+        { name : info, precision : high }
+    ],
+    parameters : [
+        { type : sampler2d, name : atlasMap },
+        { type : float, name : seed },
+        { type : float, name : side },
+        { type : float, name : time },
+        { type : float, name : intensity }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+vertex {
+    uint hashu(uint x) {
+        x ^= x >> 16u; x *= 0x7feb352du;
+        x ^= x >> 15u; x *= 0x846ca68bu;
+        return x ^ (x >> 16u);
+    }
+
+    float rnd(inout uint s) {
+        s = hashu(s + 0x9e3779b9u);
+        return float(s >> 8u) / 16777216.0;
+    }
+
+    void materialVertex(inout MaterialVertexInputs material) {
+        int index = getInstanceIndex() + int(material.uv1.x + 0.5);
+        uint s = hashu(uint(index) * 6151u + uint(materialParams.seed) * 92821u + 5u);
+        float r0 = rnd(s);
+        float r1 = rnd(s);
+        float r2 = rnd(s);
+        float r3 = rnd(s);
+
+        // Seven blades per 60 m, all above head height and proud of the facades.
+        float cell = floor(r0 * 16.0);
+        float tall = step(8.0, cell);
+        float width = mix(3.0, 1.7, tall) * (0.85 + 0.4 * r1);
+        float height = width * mix(0.5, 2.0, tall);
+        vec3 centre = vec3(12.4 - width * 0.5, 5.4 + r2 * 6.0 + height * 0.5, -(float(index) + 0.2 + 0.6 * r3) * 8.57);
+        vec3 p = centre + vec3(getPosition().x * width, getPosition().y * height, 0.0);
+        material.worldPosition = getWorldFromModelMatrix() * vec4(p, 1.0);
+
+        vec2 uv = material.uv0;
+        uv.x = materialParams.side < 0.0 ? 1.0 - uv.x : uv.x;
+        // Rows 0-1 hold wide signs (2:1), rows 2-3 tall signs (1:2), both stored in square cells.
+        vec2 grid = vec2(mod(cell, 4.0), floor(cell / 4.0));
+        material.atlas = vec4((grid + mix(vec2(0.02), vec2(0.98), uv)) * 0.25, uv);
+        material.info = vec4(r1, r3, float(index), 0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec4 atlas = variable_atlas;
+        vec3 colour = texture(materialParams_atlasMap, atlas.xy).rgb;
+
+        // One sign in six has a dying tube.
+        highp float t = materialParams.time * (7.0 + variable_info.x * 6.0) + variable_info.z * 11.0;
+        float buzz = step(0.35, fract(sin(floor(t) * 12.9898) * 43.7585));
+        float flicker = variable_info.y > 0.84 ? mix(0.25, 1.0, buzz) : 1.0;
+
+        // Tube cores go slightly white so bloom reads as light rather than as flat colour.
+        float core = max(colour.r, max(colour.g, colour.b));
+        vec3 light = colour + colour * colour * 1.4 + vec3(0.25) * smoothstep(0.86, 1.0, core);
+        material.baseColor = vec4(light * materialParams.intensity * flicker + vec3(0.004, 0.005, 0.007), 1.0);
+    }
+}

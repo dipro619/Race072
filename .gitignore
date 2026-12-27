@@ -1,0 +1,25 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+/local.properties
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Tools
+/tools/.cache/
+/tools/node_modules/
+
+# Browser preview (optional companion, not part of the APK)
+node_modules/
+dist/
+
+# IDE
+.idea/
+*.iml
+.DS_Store

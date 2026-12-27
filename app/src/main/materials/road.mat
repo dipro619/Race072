@@ -1,0 +1,163 @@
+// Wet city road + pavement. One draw call per recycled chunk.
+//
+// uv0 is in metres: x across the road (0 = centre line), y along the chunk (0..60).
+// Every pattern below repeats on a divisor of 60 m, which is what makes chunk recycling seamless.
+material {
+    name : road,
+    flipUV : false,
+    shadingModel : lit,
+    requires : [ uv0, tangents ],
+    parameters : [
+        { type : sampler2d, name : asphalt },
+        { type : sampler2d, name : asphaltNormal },
+        { type : sampler2d, name : puddles },
+        { type : sampler2d, name : reflection, precision : medium },
+        { type : float, name : planar },
+        { type : float, name : ripples },
+        { type : float, name : time },
+        { type : float3, name : lampColor }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo ]
+}
+
+fragment {
+    highp float hash12(highp vec2 p) {
+        highp vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
+    // Anti-aliased band: 1 where |x| < halfWidth.
+    float band(highp float x, highp float halfWidth) {
+        highp float w = fwidth(x) + 0.0015;
+        return clamp((halfWidth - abs(x)) / w + 0.5, 0.0, 1.0);
+    }
+
+    // Expanding rings where rain hits standing water.
+    vec2 rainRipples(highp vec2 p, highp float t) {
+        vec2 n = vec2(0.0);
+        for (int i = 0; i < 2; i++) {
+            highp vec2 q = p * (1.7 + 1.1 * float(i)) + float(i) * 7.31;
+            highp vec2 cell = floor(q);
+            highp float h = hash12(cell + float(i) * 17.0);
+            highp vec2 centre = vec2(hash12(cell + 3.1), hash12(cell + 9.7)) * 0.5 - 0.25;
+            highp vec2 d = fract(q) - 0.5 - centre;
+            highp float r = length(d);
+            highp float phase = fract(t * (0.9 + 0.6 * h) + h * 6.0);
+            highp float x = r - phase * 0.46;
+            n += (d / max(r, 0.02)) * sin(x * 46.0) * smoothstep(0.09, 0.0, abs(x)) * (1.0 - phase);
+        }
+        return n;
+    }
+
+    // Light pool under the street lamps (30 m apart, both kerbs, 7.2 m up).
+    float lampPool(highp vec2 p) {
+        highp float dz = mod(p.y, 30.0) - 15.0;
+        highp float a = abs(p.x) - 5.6;
+        highp float b = abs(p.x) + 5.6;
+        highp float ha = 51.8 + dz * dz + a * a;
+        highp float hb = 51.8 + dz * dz + b * b;
+        return 373.0 * (1.0 / (ha * sqrt(ha)) + 1.0 / (hb * sqrt(hb)));
+    }
+
+    void material(inout MaterialInputs material) {
+        highp vec2 uv = getUV0();
+        highp float ax = abs(uv.x);
+        float road = 1.0 - smoothstep(7.55, 7.6, ax);
+
+        vec4 fine = texture(materialParams_asphalt, uv * 0.25);
+        vec4 broad = texture(materialParams_puddles, uv / 30.0);
+
+        // Water collects in the wheel ruts and along the kerb.
+        highp float lane = abs(fract(uv.x / 3.5) - 0.5) * 2.0;
+        float rut = smoothstep(0.75, 0.35, abs(lane - 0.45) * 2.0);
+        float gutter = smoothstep(6.0, 7.5, ax) * road;
+        float level = broad.r + rut * 0.10 + gutter * 0.22 - (fine.a - 0.5) * 0.35;
+        float puddle = smoothstep(0.52, 0.66, level) * mix(0.45, 1.0, road);
+
+        vec3 n = texture(materialParams_asphaltNormal, uv * 0.25).xyz * 2.0 - 1.0;
+        // Second octave of the same map for grit close to the lens.
+        n.xy = n.xy * 0.6 + (texture(materialParams_asphaltNormal, uv.yx * 1.25).xy * 2.0 - 1.0) * 0.9;
+        n.xy *= mix(0.30, 0.02, puddle);
+        n.xy += (broad.gb - 0.5) * 0.05;
+        if (materialParams.ripples > 0.0) {
+            highp float viewDist = length(getWorldCameraPosition() - getWorldPosition());
+            float nearFade = 1.0 - smoothstep(10.0, 34.0, viewDist);
+            if (nearFade > 0.0) {
+                n.xy += rainRipples(uv, materialParams.time) * nearFade * materialParams.ripples
+                        * mix(0.03, 0.22, puddle);
+            }
+        }
+        material.normal = normalize(vec3(n.xy, max(n.z, 0.35)));
+        prepareMaterial(material);
+
+        // ---- Albedo -------------------------------------------------------------------------
+        vec3 albedo = fine.rgb * mix(0.62, 0.34, puddle);
+
+        // Paving slabs on the pavement.
+        highp vec2 slab = vec2(ax, uv.y) / vec2(1.0, 1.5);
+        float joint = max(band(fract(slab.x) - 0.5, 0.485), 0.0) * band(fract(slab.y) - 0.5, 0.49);
+        vec3 paving = fine.rgb * mix(0.35, 1.15, joint) * (0.85 + 0.3 * hash12(floor(slab)));
+        albedo = mix(paving, albedo, road);
+
+        // Lane paint: dashed separators at 0 and +-3.5 m, solid edge lines, worn by traffic.
+        float wear = smoothstep(0.30, 0.62, fine.a + broad.g * 0.35);
+        highp float dash = band(mod(uv.y, 6.0) - 3.0, 1.25);
+        float paint = dash * (band(ax - 3.5, 0.07) + band(uv.x, 0.07));
+        paint += band(ax - 7.02, 0.08);
+        paint = clamp(paint, 0.0, 1.0) * mix(0.45, 1.0, wear) * road;
+        albedo = mix(albedo, vec3(0.62, 0.61, 0.57), paint);
+
+        float roughness = mix(0.42 + 0.30 * fine.a, 0.07, puddle);
+        roughness = mix(roughness, 0.30, paint * (1.0 - puddle));
+
+        material.baseColor = vec4(albedo, 1.0);
+        material.roughness = roughness;
+        material.metallic = 0.0;
+        material.reflectance = 0.45;
+
+        // ---- Reflections --------------------------------------------------------------------
+        vec3 view = getWorldViewVector();
+        vec3 normal = getWorldNormalVector();
+        float NoV = clamp(dot(normal, view), 0.0, 1.0);
+        float f = 1.0 - NoV;
+        float fresnel = 0.025 + 0.975 * f * f * f * f * f;
+        float film = mix(0.42, 1.0, puddle);
+
+        vec3 reflected;
+        if (materialParams.planar > 0.0) {
+            // Half-res mirror pass. The mirror camera is a rigid camera under the road, so its image
+            // is flipped horizontally; undo that here. Rough asphalt smears the image vertically.
+            highp vec2 suv = getNormalizedViewportCoord().xy;
+            suv.x = 1.0 - suv.x;
+            suv += vec2(-material.normal.x, material.normal.y) * mix(0.10, 0.05, puddle);
+            highp float smear = mix(0.115, 0.010, puddle);
+            highp float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            vec3 sum = vec3(0.0);
+            for (int i = 0; i < 5; i++) {
+                highp float o = (float(i) + jitter) * 0.2 - 0.42;
+                highp vec2 s = suv + vec2((jitter - 0.5) * smear * 0.12, o * smear);
+                s = clamp(s, vec2(0.002), vec2(0.998));
+                sum += min(textureLod(materialParams_reflection, uvToRenderTargetUV(s), 0.0).rgb, vec3(12.0));
+            }
+            reflected = sum * 0.2 * materialParams.planar;
+            material.ambientOcclusion = 0.45;
+        } else {
+            // LOW: intersect the mirrored view ray with the lamp plane and draw the streak
+            // analytically. The rest of the reflection comes from the environment cubemap.
+            highp vec3 r = reflect(-view, normal);
+            highp float k = 7.0 / max(r.y, 0.05);
+            highp vec2 hit = uv + vec2(r.x, -r.z) * k;
+            highp float dx = abs(hit.x) - 5.6;
+            highp float dz = mod(hit.y, 30.0) - 15.0;
+            float spread = mix(0.9, 5.0, roughness);
+            reflected = materialParams.lampColor * 5.0
+                    * exp(-dx * dx / (0.8 * spread)) * exp(-dz * dz / (9.0 * spread)) * step(k, 90.0);
+            material.ambientOcclusion = 0.9;
+        }
+
+        vec3 emissive = reflected * fresnel * film * 1.55;
+        emissive += albedo * materialParams.lampColor * lampPool(uv) * mix(1.0, 0.45, puddle) * 0.85;
+        material.emissive = vec4(emissive, 0.0);
+    }
+}

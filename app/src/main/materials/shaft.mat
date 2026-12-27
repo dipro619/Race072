@@ -1,0 +1,44 @@
+// Volumetric light cones: street-lamp shafts and the car's headlight beams.
+// uv0.y runs from the lamp (0) to the open end (1). Grazing surfaces fade out so the cone has no edge.
+material {
+    name : shaft,
+    flipUV : false,
+    instanced : true,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    culling : none,
+    requires : [ uv0, uv1, tangents ],
+    variables : [ { name : fade, precision : high } ],
+    parameters : [
+        { type : float3, name : offset },
+        { type : float, name : spacing },
+        { type : float3, name : color },
+        { type : float, name : falloff }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        float index = float(getInstanceIndex()) + material.uv1.x;
+        vec3 p = getPosition().xyz + materialParams.offset
+                + vec3(0.0, 0.0, -(index + 0.5) * materialParams.spacing);
+        vec4 world = getWorldFromModelMatrix() * vec4(p, 1.0);
+        material.worldPosition = world;
+        vec3 toCamera = normalize(getWorldFromViewMatrix()[3].xyz - world.xyz);
+        float facing = abs(dot(normalize(material.worldNormal), toCamera));
+        material.fade = vec4(material.uv0, facing, 0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        float along = variable_fade.y;
+        float facing = clamp(variable_fade.z, 0.0, 1.0);
+        float body = facing * facing * (3.0 - 2.0 * facing);
+        float reach = pow(max(1.0 - along, 0.0), materialParams.falloff);
+        material.baseColor = vec4(materialParams.color * body * reach, 0.0);
+    }
+}

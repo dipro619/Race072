@@ -1,0 +1,42 @@
+// Instanced street furniture (lamp posts). Instances are spaced along the kerb; uv1.y marks the
+// emissive lamp head.
+material {
+    name : prop,
+    flipUV : false,
+    instanced : true,
+    shadingModel : lit,
+    requires : [ uv0, uv1, tangents ],
+    variables : [ { name : glow, precision : high } ],
+    parameters : [
+        { type : sampler2d, name : metal },
+        { type : sampler2d, name : metalNormal },
+        { type : float, name : spacing },
+        { type : float3, name : lampColor }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        float index = float(getInstanceIndex()) + material.uv1.x;
+        vec3 p = getPosition().xyz + vec3(0.0, 0.0, -(index + 0.5) * materialParams.spacing);
+        material.worldPosition = getWorldFromModelMatrix() * vec4(p, 1.0);
+        material.glow = vec4(material.uv1.y, p.y, 0.0, 0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        highp vec2 uv = getUV0();
+        material.normal = texture(materialParams_metalNormal, uv).xyz * 2.0 - 1.0;
+        prepareMaterial(material);
+        vec4 metal = texture(materialParams_metal, uv);
+        float head = step(0.5, variable_glow.x);
+        // Alpha carries rust: rusty patches are rough and dielectric, bare paint stays metallic.
+        material.baseColor = vec4(metal.rgb, 1.0);
+        material.metallic = (1.0 - metal.a) * 0.8 * (1.0 - head);
+        material.roughness = mix(0.38, 0.9, metal.a);
+        material.emissive = vec4(materialParams.lampColor
+                * (head * 9.0 + metal.rgb * 0.5 * smoothstep(0.0, 7.0, variable_glow.y)), 0.0);
+    }
+}

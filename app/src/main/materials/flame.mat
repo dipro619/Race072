@@ -1,0 +1,66 @@
+// Nitro exhaust flame. uv0.y = 0 at the nozzle, 1 at the tip. `power` scales length and brightness.
+material {
+    name : flame,
+    flipUV : false,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    culling : none,
+    requires : [ uv0, tangents ],
+    variables : [ { name : fade, precision : high } ],
+    parameters : [
+        { type : float, name : power },
+        { type : float, name : time }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        vec3 p = getPosition().xyz;
+        highp float t = materialParams.time;
+        float along = material.uv0.y;
+        float flutter = 1.0 + 0.10 * sin(t * 61.0 + along * 9.0) + 0.07 * sin(t * 97.0);
+        p.z *= materialParams.power * flutter;
+        p.x += sin(t * 43.0 + along * 7.0) * 0.012 * along;
+        p.y += cos(t * 37.0 + along * 8.0) * 0.012 * along;
+        vec4 world = getWorldFromModelMatrix() * vec4(p, 1.0);
+        material.worldPosition = world;
+        vec3 toCamera = normalize(getWorldFromViewMatrix()[3].xyz - world.xyz);
+        material.fade = vec4(material.uv0, abs(dot(normalize(material.worldNormal), toCamera)), 0.0);
+    }
+}
+
+fragment {
+    highp float hash(highp vec2 p) {
+        highp vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
+    float noise(highp vec2 p) {
+        highp vec2 i = floor(p);
+        vec2 f = p - i;
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                   mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec4 fade = variable_fade;
+        float along = clamp(fade.y, 0.0, 1.0);
+        float turbulence = noise(vec2(fade.x * 8.0, along * 5.0 - materialParams.time * 14.0));
+        float body = clamp(fade.z * 1.35, 0.0, 1.0) * smoothstep(0.0, 0.05, along);
+        float tail = pow(1.0 - along, 1.5) * mix(0.45, 1.25, turbulence);
+        // Shock diamonds close to the nozzle.
+        float diamonds = 0.65 + 0.35 * sin(along * 34.0 - 1.0);
+        vec3 hot = vec3(0.55, 0.78, 1.0) * 5.0;
+        vec3 mid = vec3(0.16, 0.38, 1.0) * 3.2;
+        vec3 cool = vec3(1.0, 0.36, 0.08) * 1.5;
+        vec3 colour = mix(hot, mid, smoothstep(0.0, 0.28, along));
+        colour = mix(colour, cool, smoothstep(0.35, 0.95, along));
+        float strength = clamp(materialParams.power, 0.0, 1.0);
+        material.baseColor = vec4(colour * body * tail * mix(1.0, diamonds, step(along, 0.5)) * strength, 0.0);
+    }
+}

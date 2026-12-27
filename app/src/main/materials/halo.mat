@@ -1,0 +1,41 @@
+// Additive camera-facing glow sprites, instanced along the kerb (street lamps) or placed one by one.
+material {
+    name : halo,
+    flipUV : false,
+    instanced : true,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    culling : none,
+    requires : [ uv0, uv1 ],
+    parameters : [
+        { type : float3, name : offset },
+        { type : float, name : spacing },
+        { type : float, name : size },
+        { type : float3, name : color }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        float index = float(getInstanceIndex()) + material.uv1.x;
+        vec3 centre = materialParams.offset + vec3(0.0, 0.0, -(index + 0.5) * materialParams.spacing);
+        vec4 world = getWorldFromModelMatrix() * vec4(centre, 1.0);
+        mat4 camera = getWorldFromViewMatrix();
+        vec2 corner = getPosition().xy * materialParams.size;
+        world.xyz += camera[0].xyz * corner.x + camera[1].xyz * corner.y;
+        material.worldPosition = world;
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 d = getUV0() * 2.0 - 1.0;
+        float r = length(d);
+        float falloff = max(0.0, 1.0 - r);
+        float glow = falloff * falloff * 0.30 + pow(falloff, 7.0) * 1.2;
+        material.baseColor = vec4(materialParams.color * glow, 0.0);
+    }
+}

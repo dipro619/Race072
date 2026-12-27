@@ -1,0 +1,20 @@
+// Soft contact shadow under vehicles. uv0 is 0..1 over the footprint quad.
+material {
+    name : shadow,
+    flipUV : false,
+    shadingModel : unlit,
+    blending : transparent,
+    depthWrite : false,
+    requires : [ uv0 ],
+    parameters : [ { type : float, name : opacity } ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 d = abs(getUV0() * 2.0 - 1.0);
+        vec2 edge = smoothstep(vec2(1.0), vec2(0.62, 0.74), d);
+        material.baseColor = vec4(0.0, 0.0, 0.0, edge.x * edge.y * materialParams.opacity);
+    }
+}

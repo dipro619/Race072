@@ -1,0 +1,76 @@
+@import "tailwindcss" source("./");
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 500;
+  src: url("../app/src/main/res/font/barlow_condensed_medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 600;
+  src: url("../app/src/main/res/font/barlow_condensed_semi_bold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 700;
+  font-style: italic;
+  src: url("../app/src/main/res/font/barlow_condensed_bold_italic.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 400;
+  src: url("./assets/fonts/Barlow-Regular.ttf") format("truetype");
+}
+
+@theme {
+  --font-sans: "Barlow", system-ui, sans-serif;
+  --font-race: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --color-ink: #07090c;
+  --color-signal: #ffc21a;
+  --color-paper: #f3f5f4;
+  --color-mist: #b4c0c4;
+  --color-flame: #74cbff;
+  --color-danger: #ff5436;
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-signal);
+  outline-offset: 3px;
+}
+
+/* Wordmark, scores and speed. */
+.display {
+  font-family: var(--font-race);
+  font-weight: 700;
+  font-style: italic;
+  font-feature-settings: "tnum";
+  line-height: 0.88;
+}
+
+.action {
+  font-family: var(--font-race);
+  font-weight: 600;
+}
+
+/* Same lean as the race number on the car. */
+.slant {
+  --lean: 0.6rem;
+  clip-path: polygon(var(--lean) 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

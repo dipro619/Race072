@@ -1,0 +1,58 @@
+// Rain streaks. Fully GPU animated: every streak lives in a box that wraps around the camera, so the
+// CPU only uploads the velocity and the running offset.
+//
+// position.xyz = random point in the unit cube, uv0 = streak corner (x: -1..1, y: 0 tail .. 1 head).
+material {
+    name : rain,
+    flipUV : false,
+    shadingModel : unlit,
+    blending : add,
+    depthWrite : false,
+    culling : none,
+    requires : [ uv0 ],
+    variables : [ { name : streak, precision : high } ],
+    parameters : [
+        { type : float3, name : extent },
+        { type : float3, name : centre },
+        { type : float3, name : travel },
+        { type : float3, name : velocity },
+        { type : float, name : opacity }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo, directionalLighting, dynamicLighting ]
+}
+
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        vec3 seed = getPosition().xyz;
+        vec2 corner = material.uv0;
+        vec3 cell = fract(seed + materialParams.travel / materialParams.extent);
+        vec3 p = materialParams.centre + (cell - 0.5) * materialParams.extent;
+
+        vec3 direction = normalize(materialParams.velocity);
+        float len = 0.32 + 0.0105 * length(materialParams.velocity);
+        vec4 head = getWorldFromModelMatrix() * vec4(p, 1.0);
+        vec4 tail = getWorldFromModelMatrix() * vec4(p - direction * len, 1.0);
+        vec3 eye = getWorldFromViewMatrix()[3].xyz;
+        vec4 world = mix(tail, head, corner.y);
+        vec3 toCamera = world.xyz - eye;
+        float distance = length(toCamera);
+        vec3 across = normalize(cross(head.xyz - tail.xyz, toCamera) + vec3(0.0, 0.0, 1e-5));
+        world.xyz += across * corner.x * (0.0035 + distance * 0.00065);
+        material.worldPosition = world;
+
+        // Fade near the lens and at the walls of the box so wrapping is never visible.
+        float nearFade = smoothstep(0.8, 3.0, distance);
+        vec3 wall = smoothstep(vec3(0.5), vec3(0.42), abs(cell - 0.5));
+        material.streak = vec4(corner, nearFade * wall.x * wall.y * wall.z * (0.45 + 0.55 * seed.x), 0.0);
+    }
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        float across = 1.0 - abs(variable_streak.x);
+        float along = variable_streak.y;
+        float a = across * along * (1.0 - along * along * 0.6) * variable_streak.z * materialParams.opacity;
+        material.baseColor = vec4(vec3(0.62, 0.74, 0.86) * a, 0.0);
+    }
+}

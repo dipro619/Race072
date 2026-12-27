@@ -1,0 +1,45 @@
+// Clear-coated surfaces: car paint, gloss-black panels and carbon fibre. The droplet and weave maps are
+// generated in Kotlin at start-up. uv0 is in metres so droplets keep their size across panels.
+material {
+    name : coated,
+    flipUV : false,
+    shadingModel : lit,
+    requires : [ uv0, tangents ],
+    parameters : [
+        { type : float3, name : baseColor },
+        { type : float, name : metallic },
+        { type : float, name : roughness },
+        { type : float, name : weave },
+        { type : float, name : wetness },
+        { type : float3, name : emissive },
+        { type : sampler2d, name : droplets },
+        { type : sampler2d, name : carbon }
+    ],
+    variantFilter : [ skinning, shadowReceiver, vsm, stereo ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        highp vec2 uv = getUV0();
+
+        // rg = droplet normal, b = droplet coverage.
+        vec4 drop = texture(materialParams_droplets, uv * 1.6);
+        vec2 dropNormal = (drop.rg * 2.0 - 1.0) * materialParams.wetness;
+        material.clearCoatNormal = normalize(vec3(dropNormal * 1.1, 1.0));
+
+        vec4 weave = texture(materialParams_carbon, uv * 6.0);
+        vec2 weaveNormal = (weave.rg * 2.0 - 1.0) * materialParams.weave;
+        material.normal = normalize(vec3(weaveNormal * 0.7 + dropNormal * 0.25, 1.0));
+        prepareMaterial(material);
+
+        float wet = drop.b * materialParams.wetness;
+        vec3 colour = materialParams.baseColor * mix(1.0, 0.45 + weave.b * 1.1, materialParams.weave);
+        material.baseColor = vec4(colour * (1.0 - 0.18 * wet), 1.0);
+        material.metallic = materialParams.metallic;
+        material.roughness = materialParams.roughness;
+        material.reflectance = 0.5;
+        material.clearCoat = 1.0;
+        material.clearCoatRoughness = mix(0.06, 0.015, wet);
+        material.emissive = vec4(materialParams.emissive, 0.0);
+    }
+}
